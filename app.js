@@ -312,6 +312,9 @@ const heroReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 let activeHeroSlide = 0;
 let heroAutoplay = !heroReducedMotion.matches;
 let heroAutoplayTimer;
+let heroImageTransitionTimer;
+let heroImageTransitionEndHandler;
+let heroImageTransitionVersion = 0;
 
 function startHeroAutoplay() {
   window.clearInterval(heroAutoplayTimer);
@@ -334,16 +337,68 @@ function setHeroAutoplay(shouldPlay) {
   startHeroAutoplay();
 }
 
+function transitionHeroImage(slide, product) {
+  const transitionVersion = ++heroImageTransitionVersion;
+  window.clearTimeout(heroImageTransitionTimer);
+  if (heroImageTransitionEndHandler) {
+    heroImage.removeEventListener("transitionend", heroImageTransitionEndHandler);
+    heroImageTransitionEndHandler = null;
+  }
+
+  const revealImage = () => {
+    if (transitionVersion !== heroImageTransitionVersion) return;
+    if (heroImage.getAttribute("src") !== slide.heroImage) heroImage.src = slide.heroImage;
+    heroImage.alt = `Colchão ${product.name} Pelmex`;
+
+    const fadeIn = () => {
+      if (transitionVersion !== heroImageTransitionVersion) return;
+      requestAnimationFrame(() => {
+        if (transitionVersion === heroImageTransitionVersion) heroImage.classList.remove("is-changing");
+      });
+    };
+
+    if (typeof heroImage.decode !== "function") {
+      fadeIn();
+      return;
+    }
+
+    heroImage.decode().then(fadeIn).catch((error) => {
+      if (transitionVersion !== heroImageTransitionVersion) return;
+      console.error(`Não foi possível carregar a imagem do colchão ${product.name}.`, error);
+      fadeIn();
+    });
+  };
+
+  if (heroImage.getAttribute("src") === slide.heroImage && !heroImage.classList.contains("is-changing")) {
+    heroImage.alt = `Colchão ${product.name} Pelmex`;
+    return;
+  }
+
+  heroImage.classList.add("is-changing");
+  if (heroReducedMotion.matches || getComputedStyle(heroImage).opacity === "0") {
+    revealImage();
+    return;
+  }
+
+  const finishFadeOut = (event) => {
+    if (event && (event.target !== heroImage || event.propertyName !== "opacity")) return;
+    window.clearTimeout(heroImageTransitionTimer);
+    heroImage.removeEventListener("transitionend", heroImageTransitionEndHandler);
+    heroImageTransitionEndHandler = null;
+    revealImage();
+  };
+  heroImageTransitionEndHandler = finishFadeOut;
+  heroImage.addEventListener("transitionend", finishFadeOut);
+  heroImageTransitionTimer = window.setTimeout(() => finishFadeOut(), 600);
+}
+
 function showHeroSlide(index, restartAutoplay = true) {
   activeHeroSlide = (index + heroSlides.length) % heroSlides.length;
   const slide = heroSlides[activeHeroSlide];
   const product = products.find((item) => item.id === slide.productId);
   if (!product) throw new Error(`O produto ${slide.productId} do slider não foi encontrado.`);
 
-  heroImage.classList.add("is-changing");
-  heroImage.src = slide.heroImage;
-  heroImage.alt = `Colchão ${product.name} Pelmex`;
-  requestAnimationFrame(() => heroImage.classList.remove("is-changing"));
+  transitionHeroImage(slide, product);
   document.querySelector("#hero-slide-label").textContent = `Faixa de preferência · ${slide.comfort.toLocaleLowerCase("pt-BR")}`;
   document.querySelector("#hero-product-name").textContent = product.name;
   document.querySelector("#hero-product-comfort").textContent = product.comfort;
@@ -385,8 +440,8 @@ showHeroSlide(0, false);
 updateHeroPlaybackControl();
 startHeroAutoplay();
 
+const promoCarousel = document.querySelector("#promo-carousel");
 const promoSlides = [...document.querySelectorAll("[data-promo-slide]")];
-const promoDots = [...document.querySelectorAll(".promo-dot")];
 const promoReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const promoVideos = [...document.querySelectorAll("[data-promo-video]")];
 const promoVideoViewport = window.matchMedia("(max-width: 700px)");
@@ -394,6 +449,9 @@ const promoOfferDialog = document.querySelector("#promo-offer-dialog");
 let activePromoSlide = 0;
 let promoAutoplay = !promoReducedMotion.matches;
 let promoAutoplayTimer;
+let promoTransitionTimer;
+let promoTransitionEndHandler;
+let promoTransitionVersion = 0;
 
 function updatePromoVideoSource() {
   const promoVideo = promoSlides[activePromoSlide].querySelector("[data-promo-video]");
@@ -405,6 +463,7 @@ function updatePromoVideoSource() {
   if (nextSource === promoVideo.dataset.loadedSrc) return false;
 
   promoVideo.pause();
+  promoVideo.classList.remove("is-ready");
   promoVideo.dataset.loadedSrc = nextSource;
   promoVideo.src = nextSource;
   promoVideo.load();
@@ -451,7 +510,9 @@ function openPromoOffer(productName) {
 }
 
 promoVideos.forEach((video) => {
+  video.addEventListener("loadeddata", () => video.classList.add("is-ready"));
   video.addEventListener("error", () => {
+    video.classList.remove("is-ready");
     video.closest(".promo-video-frame").querySelector(".promo-video-status").hidden = false;
   });
 });
@@ -473,53 +534,72 @@ function startPromoAutoplay() {
   promoAutoplayTimer = window.setInterval(() => showPromoSlide(activePromoSlide + 1), 8000);
 }
 
-function updatePromoPlaybackControl() {
-  const toggle = document.querySelector("#promo-toggle");
-  const isPaused = !promoAutoplay;
-  toggle.setAttribute("aria-pressed", String(isPaused));
-  toggle.setAttribute("aria-label", isPaused ? "Retomar troca automática" : "Pausar troca automática");
-  document.querySelector("#promo-toggle-label").textContent = isPaused ? "Retomar" : "Pausar";
-  toggle.querySelector(".promo-toggle-icon").textContent = isPaused ? "▶" : "Ⅱ";
-}
-
-function showPromoSlide(index, restartAutoplay = true) {
-  activePromoSlide = (index + promoSlides.length) % promoSlides.length;
+function activatePromoSlide() {
   promoSlides.forEach((slide, slideIndex) => {
     const selected = slideIndex === activePromoSlide;
     slide.hidden = !selected;
     slide.classList.toggle("is-active", selected);
     slide.setAttribute("aria-label", `${slideIndex + 1} de ${promoSlides.length}`);
   });
-  promoDots.forEach((dot, dotIndex) => {
-    const selected = dotIndex === activePromoSlide;
-    dot.classList.toggle("is-active", selected);
-    dot.setAttribute("aria-pressed", String(selected));
-  });
-  document.querySelector("#promo-slide-current").textContent = String(activePromoSlide + 1).padStart(2, "0");
   updatePromoVideoSource();
   updatePromoVideoPlayback();
+}
+
+function showPromoSlide(index, restartAutoplay = true) {
+  const nextSlide = (index + promoSlides.length) % promoSlides.length;
+  if (nextSlide !== activePromoSlide) {
+    activePromoSlide = nextSlide;
+    const transitionVersion = ++promoTransitionVersion;
+    window.clearTimeout(promoTransitionTimer);
+    if (promoTransitionEndHandler) {
+      promoCarousel.removeEventListener("transitionend", promoTransitionEndHandler);
+      promoTransitionEndHandler = null;
+    }
+
+    promoCarousel.classList.add("is-transitioning");
+    promoVideos.forEach((video) => video.pause());
+
+    const finishFadeOut = (event) => {
+      if (event && (event.target !== promoCarousel || event.propertyName !== "opacity")) return;
+      window.clearTimeout(promoTransitionTimer);
+      promoCarousel.removeEventListener("transitionend", promoTransitionEndHandler);
+      promoTransitionEndHandler = null;
+      if (transitionVersion !== promoTransitionVersion) return;
+
+      activatePromoSlide();
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (transitionVersion === promoTransitionVersion) {
+            promoCarousel.classList.remove("is-transitioning");
+          }
+        });
+      });
+    };
+
+    if (promoReducedMotion.matches || getComputedStyle(promoCarousel).opacity === "0") {
+      finishFadeOut();
+    } else {
+      promoTransitionEndHandler = finishFadeOut;
+      promoCarousel.addEventListener("transitionend", finishFadeOut);
+      promoTransitionTimer = window.setTimeout(() => finishFadeOut(), 600);
+    }
+  }
 
   if (restartAutoplay && promoAutoplay) startPromoAutoplay();
 }
 
 document.querySelector("#promo-previous").addEventListener("click", () => showPromoSlide(activePromoSlide - 1));
 document.querySelector("#promo-next").addEventListener("click", () => showPromoSlide(activePromoSlide + 1));
-promoDots.forEach((dot) => {
-  dot.addEventListener("click", () => showPromoSlide(Number(dot.dataset.promoIndex)));
-});
-document.querySelector("#promo-toggle").addEventListener("click", () => {
-  promoAutoplay = !promoAutoplay;
-  updatePromoPlaybackControl();
-  startPromoAutoplay();
-  updatePromoVideoPlayback();
-});
 document.addEventListener("visibilitychange", () => {
   startPromoAutoplay();
   updatePromoVideoPlayback();
 });
-promoReducedMotion.addEventListener("change", updatePromoVideoPlayback);
-showPromoSlide(0, false);
-updatePromoPlaybackControl();
+promoReducedMotion.addEventListener("change", () => {
+  promoAutoplay = !promoReducedMotion.matches;
+  startPromoAutoplay();
+  updatePromoVideoPlayback();
+});
+activatePromoSlide();
 startPromoAutoplay();
 
 document.querySelectorAll(".filter-button").forEach((button) => {
